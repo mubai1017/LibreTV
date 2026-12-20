@@ -1537,7 +1537,7 @@ async function testVideoSourceSpeed(sourceKey, vodId) {
         const videoTestStart = performance.now();
         try {
             const videoResponse = await fetch(firstEpisodeUrl, {
-                method: 'HEAD',
+                method: 'GET',
                 mode: 'no-cors',
                 cache: 'no-cache',
                 signal: AbortSignal.timeout(5000) // 5秒超时
@@ -1553,13 +1553,11 @@ async function testVideoSourceSpeed(sourceKey, vodId) {
                 error: null 
             };
         } catch (videoError) {
-            // 如果视频链接测试失败，只返回API响应时间
-            const apiTime = performance.now() - startTime;
-            return { 
-                speed: Math.round(apiTime),
+            // 播放链路不通：标记不可播，排序时排到最后
+            return {
+                speed: -1,
                 episodes: data.episodes.length,
-                error: null,
-                note: 'API响应' 
+                error: '播放链路不通'
             };
         }
         
@@ -1686,7 +1684,7 @@ async function showSwitchResourceModal() {
             speedResults[opt.key] = { speed: Math.round(performance.now() - searchStart), error: null, note: '搜索响应' };
             render();
             const speed = await withTimeout(testVideoSourceSpeed(opt.key, result.vod_id), 8000);
-            if (speed && speed.speed !== -1) speedResults[opt.key] = speed;
+            if (speed) speedResults[opt.key] = speed;
         }
         render();
     }));
