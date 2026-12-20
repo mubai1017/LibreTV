@@ -1603,10 +1603,10 @@ async function showSwitchResourceModal() {
     const modalContent = document.getElementById('modalContent');
 
     modalTitle.innerHTML = `<span class="break-words">${currentVideoTitle}</span>`;
-    modalContent.innerHTML = '<div style="text-align:center;padding:20px;color:#aaa;grid-column:1/-1;">正在加载资源列表...</div>';
+    modalContent.innerHTML = '<div id="switchStatus" style="text-align:center;padding:12px;color:#aaa;">正在探测源速度...</div>' +
+        '<div id="switchGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 p-4"></div>';
     modal.classList.remove('hidden');
 
-    // 搜索
     const resourceOptions = selectedAPIs.map((curr) => {
         if (API_SITES[curr]) {
             return { key: curr, name: API_SITES[curr].name };
@@ -1617,98 +1617,74 @@ async function showSwitchResourceModal() {
         }
         return { key: curr, name: '未知资源' };
     });
-    let allResults = {};
-    await Promise.all(resourceOptions.map(async (opt) => {
-        let queryResult = await searchByAPIAndKeyWord(opt.key, currentVideoTitle);
-        if (queryResult.length == 0) {
-            return 
-        }
-        // 优先取完全同名资源，否则默认取第一个
-        let result = queryResult[0]
-        queryResult.forEach((res) => {
-            if (res.vod_name == currentVideoTitle) {
-                result = res;
-            }
-        })
-        allResults[opt.key] = result;
-    }));
 
-    // 更新状态显示：开始速率测试
-    modalContent.innerHTML = '<div style="text-align:center;padding:20px;color:#aaa;grid-column:1/-1;">正在测试各资源速率...</div>';
-
-    // 同时测试所有资源的速率
+    // 搜到一个显示一个并测速，不等最慢的源；整体最多探测12秒
+    const found = {};
     const speedResults = {};
-    await Promise.all(Object.entries(allResults).map(async ([sourceKey, result]) => {
-        if (result) {
-            speedResults[sourceKey] = await testVideoSourceSpeed(sourceKey, result.vod_id);
-        }
-    }));
+    let doneCount = 0;
+    const total = resourceOptions.length;
+    const deadline = Date.now() + 12000;
+    const withTimeout = (p, ms) => Promise.race([
+        Promise.resolve(p).catch(() => null),
+        new Promise(r => setTimeout(() => r(null), ms))
+    ]);
 
-    // 对结果进行排序
-    const sortedResults = Object.entries(allResults).sort(([keyA, resultA], [keyB, resultB]) => {
-        // 当前播放的源放在最前面
-        const isCurrentA = String(keyA) === String(currentSourceCode) && String(resultA.vod_id) === String(currentVideoId);
-        const isCurrentB = String(keyB) === String(currentSourceCode) && String(resultB.vod_id) === String(currentVideoId);
-        
-        if (isCurrentA && !isCurrentB) return -1;
-        if (!isCurrentA && isCurrentB) return 1;
-        
-        // 其余按照速度排序，速度快的在前面（速度为-1表示失败，排到最后）
-        const speedA = speedResults[keyA]?.speed || 99999;
-        const speedB = speedResults[keyB]?.speed || 99999;
-        
-        if (speedA === -1 && speedB !== -1) return 1;
-        if (speedA !== -1 && speedB === -1) return -1;
-        if (speedA === -1 && speedB === -1) return 0;
-        
-        return speedA - speedB;
-    });
-
-    // 渲染资源列表
-    let html = '<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 p-4">';
-    
-    for (const [sourceKey, result] of sortedResults) {
-        if (!result) continue;
-        
-        // 修复 isCurrentSource 判断，确保类型一致
-        const isCurrentSource = String(sourceKey) === String(currentSourceCode) && String(result.vod_id) === String(currentVideoId);
-        const sourceName = resourceOptions.find(opt => opt.key === sourceKey)?.name || '未知资源';
-        const speedResult = speedResults[sourceKey] || { speed: -1, error: '未测试' };
-        
-        html += `
-            <div class="relative group ${isCurrentSource ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:scale-105 transition-transform'}" 
+    const render = () => {
+        const statusEl = document.getElementById('switchStatus');
+        const gridEl = document.getElementById('switchGrid');
+        if (!statusEl || !gridEl) return;
+        const entries = Object.entries(found).sort(([keyA, resultA], [keyB, resultB]) => {
+            const isCurrentA = String(keyA) === String(currentSourceCode) && String(resultA.vod_id) === String(currentVideoId);
+            const isCurrentB = String(keyB) === String(currentSourceCode) && String(resultB.vod_id) === String(currentVideoId);
+            if (isCurrentA && !isCurrentB) return -1;
+            if (!isCurrentA && isCurrentB) return 1;
+            const speedA = speedResults[keyA] && speedResults[keyA].speed !== -1 ? speedResults[keyA].speed : 99999;
+            const speedB = speedResults[keyB] && speedResults[keyB].speed !== -1 ? speedResults[keyB].speed : 99999;
+            return speedA - speedB;
+        });
+        const finished = doneCount >= total || Date.now() > deadline;
+        statusEl.textContent = finished
+            ? (entries.length ? `共找到 ${entries.length} 个源，已按速度排序（当前源在最前）` : '没有找到可用源，请稍后再试')
+            : `正在探测源速度... 已查 ${doneCount}/${total} 个源，找到 ${entries.length} 个`;
+        gridEl.innerHTML = entries.map(([sourceKey, result]) => {
+            const isCurrentSource = String(sourceKey) === String(currentSourceCode) && String(result.vod_id) === String(currentVideoId);
+            const sourceName = resourceOptions.find(opt => opt.key === sourceKey)?.name || '未知资源';
+            const speedResult = speedResults[sourceKey];
+            const speedHtml = speedResult ? formatSpeedDisplay(speedResult) : '<span class="speed-indicator">测速中...</span>';
+            return `
+            <div class="relative group ${isCurrentSource ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:scale-105 transition-transform'}"
                  ${!isCurrentSource ? `onclick="switchToResource('${sourceKey}', '${result.vod_id}')"` : ''}>
                 <div class="aspect-[2/3] rounded-lg overflow-hidden bg-gray-800 relative">
-                    <img src="${result.vod_pic}" 
-                         alt="${result.vod_name}"
-                         class="w-full h-full object-cover"
-                         onerror="this.src='data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNjY2IiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHJlY3QgeD0iMyIgeT0iMyIgd2lkdGg9IjE4IiBoZWlnaHQ9IjE4IiByeD0iMiIgcnk9IjIiPjwvcmVjdD48cGF0aCBkPSJNMjEgMTV2NGEyIDIgMCAwIDEtMiAySDVhMiAyIDAgMCAxLTItMnYtNCI+PC9wYXRoPjxwb2x5bGluZSBwb2ludHM9IjE3IDggMTIgMyA3IDgiPjwvcG9seWxpbmU+PHBhdGggZD0iTTEyIDN2MTIiPjwvcGF0aD48L3N2Zz4='">
-                    
-                    <!-- 速率显示在图片右上角 -->
-                    <div class="absolute top-1 right-1 speed-badge bg-black bg-opacity-75">
-                        ${formatSpeedDisplay(speedResult)}
-                    </div>
+                    <img src="${result.vod_pic}" alt="${result.vod_name}" class="w-full h-full object-cover">
+                    <div class="absolute top-1 right-1 speed-badge bg-black bg-opacity-75">${speedHtml}</div>
                 </div>
                 <div class="mt-2">
                     <div class="text-xs font-medium text-gray-200 truncate">${result.vod_name}</div>
                     <div class="text-[10px] text-gray-400 truncate">${sourceName}</div>
-                    <div class="text-[10px] text-gray-500 mt-1">
-                        ${speedResult.episodes ? `${speedResult.episodes}集` : ''}
-                    </div>
+                    <div class="text-[10px] text-gray-500 mt-1">${speedResult && speedResult.episodes ? speedResult.episodes + '集' : ''}</div>
                 </div>
-                ${isCurrentSource ? `
-                    <div class="absolute inset-0 flex items-center justify-center">
-                        <div class="bg-blue-600 bg-opacity-75 rounded-lg px-2 py-0.5 text-xs text-white font-medium">
-                            当前播放
-                        </div>
-                    </div>
-                ` : ''}
-            </div>
-        `;
-    }
-    
-    html += '</div>';
-    modalContent.innerHTML = html;
+                ${isCurrentSource ? '<div class="absolute inset-0 flex items-center justify-center"><div class="bg-blue-600 bg-opacity-75 rounded-lg px-2 py-0.5 text-xs text-white font-medium">当前播放</div></div>' : ''}
+            </div>`;
+        }).join('');
+    };
+
+    render();
+    await Promise.all(resourceOptions.map(async (opt) => {
+        const queryResult = await withTimeout(searchByAPIAndKeyWord(opt.key, currentVideoTitle), 8000);
+        doneCount++;
+        if (Array.isArray(queryResult) && queryResult.length && Date.now() <= deadline) {
+            let result = queryResult[0];
+            queryResult.forEach((res) => {
+                if (res.vod_name == currentVideoTitle) result = res;
+            });
+            found[opt.key] = result;
+            render();
+            const speed = await withTimeout(testVideoSourceSpeed(opt.key, result.vod_id), 4000);
+            speedResults[opt.key] = speed || { speed: -1, error: '测速超时' };
+        }
+        render();
+    }));
+    render();
 }
 
 // 切换资源的函数
