@@ -643,11 +643,24 @@ async function search() {
         // 从所有选中的API源搜索
         let allResults = [];
         const searchPromises = selectedAPIs.map(apiId => 
-            searchByAPIAndKeyWord(apiId, query)
+            searchByAPIAndKeyWord(apiId, query).catch(() => [])
         );
 
-        // 等待所有搜索请求完成
-        const resultsArray = await Promise.all(searchPromises);
+        // 有源搜到就先显示，不等最慢的源：首个有结果后最多再等1.5秒，整体最多等6秒
+        const resultsArray = await new Promise(resolve => {
+            const collected = [];
+            let settled = 0, graceTimer = null, done = false;
+            const finish = () => { if (!done) { done = true; resolve(collected); } };
+            searchPromises.forEach(p => p.then(results => {
+                settled++;
+                if (Array.isArray(results) && results.length) {
+                    collected.push(results);
+                    if (!graceTimer) graceTimer = setTimeout(finish, 1500);
+                }
+                if (settled === searchPromises.length) finish();
+            }));
+        setTimeout(finish, 6000);
+            });
 
         // 合并所有结果
         resultsArray.forEach(results => {
