@@ -1670,6 +1670,7 @@ async function showSwitchResourceModal() {
 
     render();
     await Promise.all(resourceOptions.map(async (opt) => {
+        const searchStart = performance.now();
         const queryResult = await withTimeout(searchByAPIAndKeyWord(opt.key, currentVideoTitle), 8000);
         doneCount++;
         if (Array.isArray(queryResult) && queryResult.length && Date.now() <= deadline) {
@@ -1678,9 +1679,11 @@ async function showSwitchResourceModal() {
                 if (res.vod_name == currentVideoTitle) result = res;
             });
             found[opt.key] = result;
+            // 先用搜索响应时间作速度，立刻可排序；播放链路测速回来再更新
+            speedResults[opt.key] = { speed: Math.round(performance.now() - searchStart), error: null, note: '搜索响应' };
             render();
-            const speed = await withTimeout(testVideoSourceSpeed(opt.key, result.vod_id), 4000);
-            speedResults[opt.key] = speed || { speed: -1, error: '测速超时' };
+            const speed = await withTimeout(testVideoSourceSpeed(opt.key, result.vod_id), 8000);
+            if (speed && speed.speed !== -1) speedResults[opt.key] = speed;
         }
         render();
     }));
