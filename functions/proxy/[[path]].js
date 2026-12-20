@@ -514,7 +514,26 @@ export async function onRequest(context) {
             return createResponse("无效的代理请求。路径应为 /proxy/<经过编码的URL>", 400);
         }
 
-        logDebug(`收到代理请求: ${targetUrl}`);
+        // logDebug(`收到代理请求: ${targetUrl}`);
+        // 图片等二进制内容必须原样透传，不能走下面的 response.text()，
+        // 否则 JPEG 字节会被 UTF-8 解码成替换字符，浏览器无法解码（海报黑框）
+        if (/\.(jpe?g|png|gif|webp|bmp|avif|heic|ico)(\?|$)/i.test(targetUrl)) {
+            const imageResponse = await fetch(targetUrl, {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+                    'Referer': 'https://movie.douban.com/',
+                    'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
+                },
+                redirect: 'follow',
+                cf: { cacheEverything: true, cacheTtl: 7200 }
+            });
+            const imageHeaders = new Headers(imageResponse.headers);
+            imageHeaders.set('Cache-Control', `public, max-age=${CACHE_TTL}`);
+            imageHeaders.set('Access-Control-Allow-Origin', '*');
+            imageHeaders.delete('content-encoding');
+            imageHeaders.delete('content-length');
+            return new Response(imageResponse.body, { status: imageResponse.status, headers: imageHeaders });
+        }
 
         // --- 缓存检查 (KV) ---
         const cacheKey = `proxy_raw:${targetUrl}`; // 使用原始内容的缓存键
