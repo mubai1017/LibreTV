@@ -1674,8 +1674,11 @@ async function showSwitchResourceModal() {
         const queryResult = await withTimeout(searchByAPIAndKeyWord(opt.key, currentVideoTitle), 8000);
         doneCount++;
         if (Array.isArray(queryResult) && queryResult.length && Date.now() <= deadline) {
-            let result = queryResult[0];
-            queryResult.forEach((res) => {
+            // 只接受同名/包含片名的结果，避免混入无关影片
+            const matched = queryResult.filter(res => res.vod_name && (res.vod_name.includes(currentVideoTitle) || currentVideoTitle.includes(res.vod_name)));
+            if (!matched.length) { render(); return; }
+            let result = matched[0];
+            matched.forEach((res) => {
                 if (res.vod_name == currentVideoTitle) result = res;
             });
             found[opt.key] = result;
